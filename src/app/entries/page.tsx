@@ -16,6 +16,8 @@ import { getFranchiseFilterOptions } from '@/lib/franchise';
 import { AUTHORS_SELECT, flattenAuthors, submissionAuthorFilter } from '@/lib/author';
 import { AuthorLinks } from '@/components/AuthorLinks';
 import { PLATFORMS } from '@/types';
+import type { Metadata } from 'next';
+import { entriesQueryIsIndexable, ROBOTS_INDEX, ROBOTS_NOINDEX_FOLLOW } from '@/lib/seo';
 // Note: TagFilters is intentionally NOT on this page. Most entries come from
 // DAT imports which don't assign tags to submissions — filtering the entries
 // table by tag would almost always return nothing. Tag badges in the table
@@ -23,6 +25,18 @@ import { PLATFORMS } from '@/types';
 // tagged submissions actually live.
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ searchParams }: { searchParams: Record<string, string | string[] | undefined> }): Promise<Metadata> {
+  const plain = entriesQueryIsIndexable(searchParams);
+  const page = typeof searchParams.page === 'string' && /^\d{1,6}$/.test(searchParams.page) ? parseInt(searchParams.page, 10) : 1;
+  return {
+    title: 'Browse ROM hacks',
+    description: 'Every approved ROM hack, translation and homebrew entry in the community database, with file hashes and patch details.',
+    // Filtered, searched or sorted views are endless variations of this same list: keep them out of search results.
+    robots: plain ? ROBOTS_INDEX : ROBOTS_NOINDEX_FOLLOW,
+    alternates: { canonical: page > 1 ? `/entries?page=${page}` : '/entries' },
+  };
+}
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';

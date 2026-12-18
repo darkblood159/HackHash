@@ -19,6 +19,7 @@ import {
   buildExportFilenameBase, extensionForFormat,
 } from '@/lib/dat-generator';
 import { getDismissedPairsForExport } from '@/lib/hackFamily';
+import { checkDataExportRateLimit, checkGlobalDataExportRateLimit, getClientIp, rateLimitedResponse } from '@/lib/rateLimit';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -31,12 +32,23 @@ export async function OPTIONS() {
 }
 
 export async function GET(req: NextRequest) {
+  // A full-database export is expensive to build: a small per-IP allowance, plus a ceiling over
+  // everyone together that does not depend on the (forgeable) IP header.
+  const rlExport = await checkDataExportRateLimit(getClientIp(req));
+  if (!rlExport.success) return rateLimitedResponse(rlExport);
+  const rlExportAll = await checkGlobalDataExportRateLimit();
+  if (!rlExportAll.success) return rateLimitedResponse(rlExportAll);
+
   const { searchParams } = new URL(req.url);
   const format = searchParams.get('format') ?? 'xml';
 
   if (!['xml', 'json', 'csv', 'detailed'].includes(format)) {
     return NextResponse.json({ error: 'Invalid format. Use: xml, json, csv, detailed' }, { status: 400, headers: CORS_HEADERS });
   }
+
+  // New header names only when asked: Hasheous fetches this route bare and still
+  // needs the old ones (see getDATHeader).
+  const legacyNames = searchParams.get('names') !== 'console';
 
   const platformRows = await prisma.approvedEntry.findMany({
     where: { submission: { deletedAt: null } },
@@ -59,7 +71,7 @@ export async function GET(req: NextRequest) {
   const fileNames: string[] = [];
 
   for (const platform of platforms) {
-    const header = await getDATHeader(platform);
+    const header = await getDATHeader(platform, legacyNames);
     let content: string;
 
     if (format === 'detailed') {

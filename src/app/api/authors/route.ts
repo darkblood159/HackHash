@@ -12,6 +12,7 @@ import {
   AuthorNameError,
   MAX_PENDING_AUTHORS_PER_USER,
 } from '@/lib/author';
+import { checkContentCreateRateLimit, rateLimitedResponse } from '@/lib/rateLimit';
 
 // Never cache — the picker needs to see an author someone else created a
 // moment ago, which is the whole point of showing pending ones at all.
@@ -68,6 +69,10 @@ export async function POST(req: NextRequest) {
   if (!session?.user?.id) {
     return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
   }
+
+  // Per-account limit on creating shared records (see rateLimitCore.ts).
+  const rlUser = await checkContentCreateRateLimit(session.user.id);
+  if (!rlUser.success) return rateLimitedResponse(rlUser);
   if (session.user.isBanned) {
     return NextResponse.json({ error: 'Account suspended' }, { status: 403 });
   }

@@ -21,6 +21,14 @@ const ERROR_MESSAGES: Record<string, { title: string; body: string }> = {
     title: 'Discord email not verified',
     body: "Discord hasn't confirmed this email address yet. Verify it with Discord first (check your email for their confirmation link), then try signing in again.",
   },
+  github_email_unverified: {
+    title: 'GitHub email not verified',
+    body: "GitHub hasn't confirmed the email address on this account. Verify it in your GitHub email settings (check your inbox for GitHub's confirmation link), then try signing in again.",
+  },
+  github_email_check_failed: {
+    title: "Couldn't check your GitHub email",
+    body: 'We couldn\u2019t reach GitHub to confirm your email address just now. Please try signing in again in a minute.',
+  },
   Configuration: {
     title: "This sign-in method isn't set up correctly",
     body: 'There\u2019s a server-side configuration problem with this sign-in method. If you\u2019re the admin: double check the client ID/secret and the redirect URI registered with the provider match exactly.',

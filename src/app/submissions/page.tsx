@@ -30,10 +30,13 @@ import {
   submissionsOrderBy,
 } from '@/lib/submissionsSort';
 import { parsePageParam, totalPagesFor } from '@/lib/pagination';
+import type { Metadata } from 'next';
+import { ROBOTS_NOINDEX_FOLLOW } from '@/lib/seo';
 
 const SORT_OPTIONS = SUBMISSIONS_SORTS.map((value) => ({ value, label: SUBMISSIONS_SORT_LABELS[value] }));
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Review queue', robots: ROBOTS_NOINDEX_FOLLOW };
 
 const STATUSES = ['PENDING', 'COMMUNITY_VERIFIED', 'RECOMMENDED', 'APPROVED', 'REJECTED', 'DISPUTED'];
 

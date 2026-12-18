@@ -1,8 +1,13 @@
 // src/app/api/entries/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { checkPublicReadRateLimit, getClientIp, rateLimitedResponse } from '@/lib/rateLimit';
 
 export async function GET(req: NextRequest) {
+  // Public endpoint with no session: limit per visitor IP (see rateLimitCore.ts).
+  const rlRead = await checkPublicReadRateLimit(getClientIp(req));
+  if (!rlRead.success) return rateLimitedResponse(rlRead);
+
   const { searchParams } = new URL(req.url);
   const page = Math.max(1, parseInt(searchParams.get('page') ?? '1'));
   const perPage = Math.min(100, Math.max(1, parseInt(searchParams.get('perPage') ?? '25')));

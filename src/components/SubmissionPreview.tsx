@@ -38,6 +38,7 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { clsx } from 'clsx';
+import { UgcLink } from '@/components/UgcLink';
 import { Eye, X } from 'lucide-react';
 import { PlatformBadge } from './ui/PlatformBadge';
 import { TagBadge } from './ui/TagBadge';
@@ -371,9 +372,9 @@ export function SubmissionPreviewOverlay({
                 <div className="flex flex-wrap gap-4 mt-4 pt-4 border-t border-border-subtle">
                   {p.sourceUrl && (
                     <Diff changed={sourceChanged}>
-                      <a href={p.sourceUrl} target="_blank" rel="noreferrer" className="text-xs text-phosphor flex items-center gap-1 hover:underline">
+                      <UgcLink href={p.sourceUrl} className="text-xs text-phosphor flex items-center gap-1 hover:underline">
                         <ExternalLink size={12} /> Source
-                      </a>
+                      </UgcLink>
                     </Diff>
                   )}
                   {!p.sourceUrl && c.sourceUrl && (
@@ -383,9 +384,9 @@ export function SubmissionPreviewOverlay({
                   )}
                   {p.releasePageUrl && (
                     <Diff changed={releasePageChanged}>
-                      <a href={p.releasePageUrl} target="_blank" rel="noreferrer" className="text-xs text-phosphor flex items-center gap-1 hover:underline">
+                      <UgcLink href={p.releasePageUrl} className="text-xs text-phosphor flex items-center gap-1 hover:underline">
                         <FileText size={12} /> Release page
-                      </a>
+                      </UgcLink>
                     </Diff>
                   )}
                   {!p.releasePageUrl && c.releasePageUrl && (
@@ -395,9 +396,9 @@ export function SubmissionPreviewOverlay({
                   )}
                   {p.githubUrl && (
                     <Diff changed={githubChanged}>
-                      <a href={p.githubUrl} target="_blank" rel="noreferrer" className="text-xs text-phosphor flex items-center gap-1 hover:underline">
+                      <UgcLink href={p.githubUrl} className="text-xs text-phosphor flex items-center gap-1 hover:underline">
                         <Github size={12} /> GitHub
-                      </a>
+                      </UgcLink>
                     </Diff>
                   )}
                   {!p.githubUrl && c.githubUrl && (

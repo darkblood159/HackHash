@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getApprovedEntries, getDetailedApprovedEntries, getDATHeader, generateDATXML, generateDATJSON, generateDetailedJSON, generateDATCSV, buildExportFilenameBase, extensionForFormat } from '@/lib/dat-generator';
 import { prisma } from '@/lib/prisma';
 import { getDismissedPairsForExport } from '@/lib/hackFamily';
+import { checkDataExportRateLimit, checkGlobalDataExportRateLimit, getClientIp, rateLimitedResponse } from '@/lib/rateLimit';
 
 // This is a fully public, read-only, unauthenticated endpoint by design — the
 // master DAT is meant to be redistributed. CORS is wide open here on purpose
@@ -19,6 +20,13 @@ export async function OPTIONS() {
 }
 
 export async function GET(req: NextRequest) {
+  // A full-database export is expensive to build: a small per-IP allowance, plus a ceiling over
+  // everyone together that does not depend on the (forgeable) IP header.
+  const rlExport = await checkDataExportRateLimit(getClientIp(req));
+  if (!rlExport.success) return rateLimitedResponse(rlExport);
+  const rlExportAll = await checkGlobalDataExportRateLimit();
+  if (!rlExportAll.success) return rateLimitedResponse(rlExportAll);
+
   const { searchParams } = new URL(req.url);
   const format = searchParams.get('format') ?? 'xml';
   const platform = searchParams.get('platform') ?? undefined;
@@ -55,7 +63,9 @@ export async function GET(req: NextRequest) {
     return new NextResponse(xml, {
       headers: {
         ...CORS_HEADERS,
-        'Content-Type': 'application/xml; charset=utf-8',
+        // Not application/xml: some browsers (mostly on phones) rename a download to match
+        // its type, turning "….dat" into ".xml". A generic type leaves the name alone.
+        'Content-Type': 'application/octet-stream',
         'Content-Disposition': `attachment; filename="${filename}"`,
         'Cache-Control': 'public, max-age=300',
       },

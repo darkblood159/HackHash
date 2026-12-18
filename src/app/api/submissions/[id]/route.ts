@@ -14,6 +14,7 @@ import { validateBaseRomAssignment, BaseRomAssignError } from '@/lib/baseRom';
 import { validateFranchiseAssignment, propagateFranchise, FranchiseAssignError } from '@/lib/franchise';
 import { validateAuthorAssignments, propagateAuthors, setSubmissionAuthors, authorsCacheString, AuthorAssignError, type AuthorSummary } from '@/lib/author';
 import { resolveMachineName, triggerHasheousPushForSubmission } from '@/lib/approval';
+import { checkPublicReadRateLimit, getClientIp, rateLimitedResponse } from '@/lib/rateLimit';
 
 // ─── GET /api/submissions/:id ─────────────────────────────────────────────────
 
@@ -21,6 +22,10 @@ export async function GET(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  // Public endpoint with no session: limit per visitor IP (see rateLimitCore.ts).
+  const rlRead = await checkPublicReadRateLimit(getClientIp(req));
+  if (!rlRead.success) return rateLimitedResponse(rlRead);
+
   const session = await getServerSession(authOptions);
   const isAdmin = session?.user?.role === 'ADMINISTRATOR';
 
@@ -142,6 +147,12 @@ export async function PATCH(
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  // NOV-4 (security review): every other write route refuses banned accounts;
+  // this one didn't, so a banned owner could keep editing their own pending
+  // submissions after signing back in.
+  if (session.user.isBanned) {
+    return NextResponse.json({ error: 'Your account has been banned' }, { status: 403 });
   }
 
   const submission = await prisma.submission.findUnique({

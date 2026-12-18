@@ -14,6 +14,7 @@ import { resolveOrCreateFranchise, FranchiseNameError } from '@/lib/franchise';
 import { resolveOrCreateAuthor, setSubmissionAuthors, authorsCacheString, AuthorNameError, MAX_AUTHORS_PER_SUBMISSION, type AuthorSummary } from '@/lib/author';
 import { statPatchFile, buildPatchDisplaySlug, buildPatchRelativePath, type StoredPatchRef } from '@/lib/patchStorage';
 import type { PatchTypeValue } from '@/lib/patchTypes';
+import { httpUrl } from '@/lib/urlSchema';
 
 const MAX_ENTRIES = 5000;
 
@@ -118,9 +119,9 @@ const entrySchema = z.object({
     md5: z.string().regex(/^[0-9a-f]{32}$/i),
     sha1: z.string().regex(/^[0-9a-f]{40}$/i),
   })).max(20).optional(),
-  sourceUrl: z.string().url().max(1000).optional(),
-  releasePageUrl: z.string().url().max(1000).optional(),
-  githubUrl: z.string().url().max(1000).optional(),
+  sourceUrl: httpUrl.optional(),
+  releasePageUrl: httpUrl.optional(),
+  githubUrl: httpUrl.optional(),
   notes: z.string().max(5000).optional(),
   gameDatabaseLinks: gameDatabaseLinksSchema.optional(),
   // The hack-family this entry belonged to in the source database, present

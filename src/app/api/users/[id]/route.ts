@@ -1,11 +1,16 @@
 // src/app/api/users/[id]/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { checkPublicReadRateLimit, getClientIp, rateLimitedResponse } from '@/lib/rateLimit';
 
 export async function GET(
   _req: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  // Public endpoint with no session: limit per visitor IP (see rateLimitCore.ts).
+  const rlRead = await checkPublicReadRateLimit(getClientIp(_req));
+  if (!rlRead.success) return rateLimitedResponse(rlRead);
+
   const user = await prisma.user.findUnique({
     where: { id: params.id },
     select: {

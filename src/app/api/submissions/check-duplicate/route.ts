@@ -1,6 +1,7 @@
 // src/app/api/submissions/check-duplicate/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { checkPublicReadRateLimit, getClientIp, rateLimitedResponse } from '@/lib/rateLimit';
 
 // GET /api/submissions/check-duplicate?sha1={sha1}
 // Called by the submit form immediately after a ROM is hashed, before the
@@ -8,6 +9,10 @@ import { prisma } from '@/lib/prisma';
 // ROM is already in the database, so they're not surprised after spending
 // time filling in the form.
 export async function GET(req: NextRequest) {
+  // Public endpoint with no session: limit per visitor IP (see rateLimitCore.ts).
+  const rlRead = await checkPublicReadRateLimit(getClientIp(req));
+  if (!rlRead.success) return rateLimitedResponse(rlRead);
+
   const { searchParams } = new URL(req.url);
   const sha1 = searchParams.get('sha1')?.toLowerCase();
 

@@ -1,6 +1,15 @@
 // src/app/about/trust/page.tsx
 import React from 'react';
 import { TRUST_TIER_THRESHOLDS } from '@/types';
+import type { Metadata } from 'next';
+
+// Rendered per request (not prerendered at build): canonical and link-preview URLs use the site address, which is only known at runtime.
+export const dynamic = 'force-dynamic';
+export const metadata: Metadata = {
+  title: 'How trust works',
+  description: 'How community trust scores, verification votes and roles decide what gets approved on HackHash.',
+  alternates: { canonical: '/about/trust' },
+};
 
 const TIERS = [
   { name: 'New', range: `0 – ${TRUST_TIER_THRESHOLDS.TRUSTED - 1}`, weight: '×1', color: 'text-text-secondary' },

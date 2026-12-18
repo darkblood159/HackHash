@@ -39,6 +39,7 @@ import { validateFranchiseAssignment, propagateFranchise, FranchiseAssignError }
 import { validateAuthorAssignments, propagateAuthors, authorsCacheString, AuthorAssignError, MAX_AUTHORS_PER_SUBMISSION, type AuthorSummary } from '@/lib/author';
 import { getBulkLimitsForUser, countBatchRows, BatchError } from '@/lib/submissionBatch';
 import { describeIsBaseRom, versionKey } from '@/lib/bulkChecks';
+import { httpUrl } from '@/lib/urlSchema';
 
 export const createSubmissionSchema = z.object({
   hackName: z.string().min(1).max(200),
@@ -66,7 +67,7 @@ export const createSubmissionSchema = z.object({
     return year >= 1990 && year <= new Date().getFullYear() + 1;
   }, 'Must be a real date between 1990 and next year').optional(),
   platform: z.enum(PLATFORMS),
-  sourceUrl: z.string().url(),
+  sourceUrl: httpUrl,
   filename: z.string().min(1).max(500),
   fileSize: z.number().int().positive(),
   crc32: z.string().regex(/^[0-9a-f]{8}$/i),
@@ -100,8 +101,8 @@ export const createSubmissionSchema = z.object({
   // authorIds isn't sent. New code sends authorIds.
   authorId: z.string().min(1).optional(),
   notes: z.string().max(5000).optional(),
-  releasePageUrl: z.string().url().optional().or(z.literal('')),
-  githubUrl: z.string().url().optional().or(z.literal('')),
+  releasePageUrl: httpUrl.optional().or(z.literal('')),
+  githubUrl: httpUrl.optional().or(z.literal('')),
   // Raised from 10 to 20 alongside the tags overhaul (August 2026) — the
   // fuller advanced taxonomy makes it realistic for someone to pick
   // several specific single-aspect tags on one submission (e.g. Sprite/
@@ -126,7 +127,7 @@ export const createSubmissionSchema = z.object({
   giantBombId: z.string().max(100).optional(),
   screenScraperId: z.string().max(100).optional(),
   epicGamesId: z.string().max(100).optional(),
-  wikipediaUrl: z.string().url().optional().or(z.literal('')).or(z.undefined()),
+  wikipediaUrl: httpUrl.optional().or(z.literal('')).or(z.undefined()),
 });
 
 export type CreateSubmissionInput = z.infer<typeof createSubmissionSchema>;

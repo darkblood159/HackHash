@@ -13,6 +13,7 @@ import { validateFranchiseAssignment, FranchiseAssignError } from '@/lib/franchi
 import { validateAuthorAssignments, normalizeProposedAuthors, AuthorAssignError, MAX_AUTHORS_PER_SUBMISSION } from '@/lib/author';
 import { ALL_TAG_SLUGS } from '@/lib/tags';
 import { LANGUAGE_CODES } from '@/lib/languages';
+import { checkChangeRequestRateLimit, rateLimitedResponse } from '@/lib/rateLimit';
 
 const EDITABLE_FIELDS = [
   ...SHARED_FIELD_KEYS, 'version', 'versionChangelog', 'sourceUrl', 'platform', 'notes', 'releasePageUrl', 'githubUrl',
@@ -167,6 +168,10 @@ export async function POST(
   if (!session?.user?.id) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+
+  // Per-account limit on creating shared records (see rateLimitCore.ts).
+  const rlUser = await checkChangeRequestRateLimit(session.user.id);
+  if (!rlUser.success) return rateLimitedResponse(rlUser);
   if (session.user.isBanned) {
     return NextResponse.json({ error: 'Your account has been banned' }, { status: 403 });
   }

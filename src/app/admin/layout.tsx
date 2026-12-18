@@ -6,6 +6,10 @@ import { prisma } from '@/lib/prisma';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { ShieldCheck, Users, Inbox, UploadCloud, Pencil, Globe, Layers, Disc3, Package, Settings, DatabaseBackup, Library, UserSquare2, ListPlus, Flag } from 'lucide-react';
+import type { Metadata } from 'next';
+import { ROBOTS_NOINDEX } from '@/lib/seo';
+
+export const metadata: Metadata = { title: 'Admin', robots: ROBOTS_NOINDEX };
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const session = await getServerSession(authOptions);

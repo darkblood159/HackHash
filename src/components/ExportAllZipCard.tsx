@@ -27,7 +27,7 @@ export function ExportAllZipCard() {
         {FORMATS.map(({ format, label }) => (
           <a
             key={format}
-            href={`/api/entries/export/zip?format=${format}`}
+            href={`/api/entries/export/zip?format=${format}&names=console`}
             download
             className="px-2.5 py-1.5 rounded-md border border-border text-xs font-medium text-text-secondary hover:border-phosphor/40 hover:text-phosphor transition-colors"
           >

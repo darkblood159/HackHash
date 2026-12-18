@@ -29,15 +29,16 @@
 // those three instead (see patchFieldLimits in the PATCH route, and
 // REQUIRED_STRING_LIMITS in the change-request route).
 import { z } from 'zod';
+import { httpUrl } from '@/lib/urlSchema';
 
 export const NULLABLE_FIELD_LIMITS = {
   description: z.string().max(5000).nullable(),
   versionChangelog: z.string().max(3000).nullable(),
   author: z.string().max(200).nullable(),
-  sourceUrl: z.string().url().nullable(),
+  sourceUrl: httpUrl.nullable(),
   notes: z.string().max(5000).nullable(),
-  releasePageUrl: z.string().url().or(z.literal('')).nullable(),
-  githubUrl: z.string().url().or(z.literal('')).nullable(),
+  releasePageUrl: httpUrl.or(z.literal('')).nullable(),
+  githubUrl: httpUrl.or(z.literal('')).nullable(),
   patchType: z.enum(['IPS', 'BPS', 'UPS', 'XDELTA', 'PPF', 'APS', 'OTHER']).nullable(),
   patchFilename: z.string().max(500).nullable(),
   patchSha1: z.string().regex(/^[0-9a-f]{40}$/i).nullable(),

@@ -10,14 +10,19 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { checkSubmissionsRateLimit, checkBulkSubmissionsRateLimit, rateLimitedResponse } from '@/lib/rateLimit';
+import { checkSubmissionsRateLimit, checkBulkSubmissionsRateLimit, rateLimitedResponse, checkPublicReadRateLimit, getClientIp } from '@/lib/rateLimit';
 import { createSubmissionSchema, createSubmissionCore, SubmissionCreateError } from '@/lib/submissionCreate';
 import { loadOpenBatch, BatchError } from '@/lib/submissionBatch';
 import { areBulkSubmitsDisabled, BULK_SUBMIT_DISABLED_MESSAGE } from '@/lib/siteSettings';
+import { isProbationary, NEW_ACCOUNT_SUBMISSIONS_PER_HOUR, NEW_ACCOUNT_SUBMISSION_MESSAGE } from '@/lib/newAccount';
 
 // ─── GET /api/submissions ─────────────────────────────────────────────────────
 
 export async function GET(req: NextRequest) {
+  // Public endpoint with no session: limit per visitor IP (see rateLimitCore.ts).
+  const rlRead = await checkPublicReadRateLimit(getClientIp(req));
+  if (!rlRead.success) return rateLimitedResponse(rlRead);
+
   const { searchParams } = new URL(req.url);
   const page = Math.max(1, parseInt(searchParams.get('page') ?? '1'));
   const perPage = Math.min(50, Math.max(1, parseInt(searchParams.get('perPage') ?? '20')));
@@ -92,6 +97,24 @@ export async function POST(req: NextRequest) {
 
   if (session.user.trustScore < -50) {
     return NextResponse.json({ error: 'Account suspended due to low trust score' }, { status: 403 });
+  }
+
+  // Brand-new accounts with no role yet get a small hourly ceiling on submissions (single or
+  // bulk rows). It is counted from the database, so it still holds if the in-memory limiter
+  // was reset by a restart. Accounts older than a day, and anyone with a role, are not affected.
+  {
+    const acct = await prisma.user.findUnique({ where: { id: session.user.id }, select: { createdAt: true, role: true } });
+    if (isProbationary(acct?.role ?? session.user.role, acct?.createdAt)) {
+      const lastHour = await prisma.submission.count({
+        where: { submittedById: session.user.id, createdAt: { gt: new Date(Date.now() - 60 * 60 * 1000) } },
+      });
+      if (lastHour >= NEW_ACCOUNT_SUBMISSIONS_PER_HOUR) {
+        return NextResponse.json(
+          { error: NEW_ACCOUNT_SUBMISSION_MESSAGE },
+          { status: 429, headers: { 'Retry-After': '900' } }
+        );
+      }
+    }
   }
 
   // Body is read BEFORE the rate limit now (it used to be after) because the

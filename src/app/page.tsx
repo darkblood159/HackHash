@@ -8,8 +8,15 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { PlatformBadge } from '@/components/ui/PlatformBadge';
 import { Avatar } from '@/components/ui/Avatar';
 import { formatDistanceToNow } from 'date-fns';
+import type { Metadata } from 'next';
+import { jsonLdScript } from '@/lib/seo';
+import { getSiteUrl } from '@/lib/siteUrl';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = {
+  title: { absolute: 'HackHash — Community-verified ROM hack database' },
+  alternates: { canonical: '/' },
+};
 
 async function getStats() {
   const [approvedCount, submissionCount, userCount, patchCount, recentApproved, recentSubmissions] = await Promise.all([
@@ -53,6 +60,23 @@ export default async function HomePage() {
 
   return (
     <div>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: jsonLdScript({
+            '@context': 'https://schema.org',
+            '@type': 'WebSite',
+            name: 'HackHash',
+            url: getSiteUrl(),
+            description: 'A community-verified database for ROM hacks, translations, and homebrew preservation.',
+            potentialAction: {
+              '@type': 'SearchAction',
+              target: `${getSiteUrl()}/entries?q={search_term_string}`,
+              'query-input': 'required name=search_term_string',
+            },
+          }),
+        }}
+      />
       <HomeHero stats={stats} />
 
       {/* How it works */}

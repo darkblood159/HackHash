@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { PLATFORMS } from '@/types';
 import { resolveOrCreateBaseRom } from '@/lib/baseRom';
+import { checkContentCreateRateLimit, rateLimitedResponse } from '@/lib/rateLimit';
 
 // GET /api/base-roms?platform=X&q=optional-search
 //
@@ -73,6 +74,10 @@ export async function POST(req: NextRequest) {
   if (!session?.user?.id) {
     return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
   }
+
+  // Per-account limit on creating shared records (see rateLimitCore.ts).
+  const rlUser = await checkContentCreateRateLimit(session.user.id);
+  if (!rlUser.success) return rateLimitedResponse(rlUser);
   if (session.user.isBanned) {
     return NextResponse.json({ error: 'Account suspended' }, { status: 403 });
   }

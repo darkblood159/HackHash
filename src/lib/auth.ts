@@ -6,8 +6,75 @@ import { PrismaAdapter } from '@auth/prisma-adapter';
 import { prisma } from './prisma';
 import { UserRole } from '@prisma/client';
 
+// NOV-4 (security review): the provider's access/refresh/id tokens are NEVER
+// written to the database. Nothing in this app uses them after the sign-in
+// request itself (the GitHub email check below reads the live token straight
+// off the `account` object NextAuth hands the signIn callback, before the
+// adapter is ever called), and a database leak or a stray backup would
+// otherwise hand out working tokens for every user's GitHub/Discord account.
+// What the app actually needs from an Account row is just
+// provider + providerAccountId + userId (see @auth/prisma-adapter's
+// getUserByAccount). next-auth v4 only writes these columns once, in
+// linkAccount (it never refreshes them), so stripping them here is complete.
+type AuthAdapter = NonNullable<NextAuthOptions['adapter']>;
+const baseAdapter = PrismaAdapter(prisma) as AuthAdapter;
+const adapter = {
+  ...baseAdapter,
+  async linkAccount(account: Record<string, unknown>) {
+    const {
+      access_token: _accessToken,
+      refresh_token: _refreshToken,
+      id_token: _idToken,
+      expires_at: _expiresAt,
+      session_state: _sessionState,
+      ...safe
+    } = account;
+    return baseAdapter.linkAccount!(safe as never);
+  },
+} as unknown as AuthAdapter;
+
+// NOV-4 (security review): whether GitHub itself says this exact address is a
+// VERIFIED email on the signing-in account. next-auth's built-in GitHub
+// provider takes the profile email, or else the "primary" (falling back to
+// the FIRST) entry of /user/emails, and never looks at `verified` — yet that
+// address is what allowDangerousEmailAccountLinking merges accounts on. So
+// without this check, a GitHub account with an unverified address equal to
+// someone else's email could be merged into that person's HackHash account
+// (and into the INITIAL_ADMIN_EMAIL admin account). Fails CLOSED: any
+// network/API problem counts as "not verified".
+type GithubEmailCheck = 'verified' | 'unverified' | 'error';
+async function checkGithubEmailVerified(accessToken: string | undefined, email: string): Promise<GithubEmailCheck> {
+  if (!accessToken) return 'error';
+  try {
+    const res = await fetch('https://api.github.com/user/emails', {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'HackHash',
+      },
+      signal: AbortSignal.timeout(5000),
+      cache: 'no-store',
+    });
+    if (!res.ok) return 'error';
+    const emails: unknown = await res.json();
+    if (!Array.isArray(emails)) return 'error';
+    const wanted = email.trim().toLowerCase();
+    const match = emails.some(
+      (e) =>
+        e &&
+        typeof e === 'object' &&
+        (e as { verified?: unknown }).verified === true &&
+        typeof (e as { email?: unknown }).email === 'string' &&
+        ((e as { email: string }).email).trim().toLowerCase() === wanted
+    );
+    return match ? 'verified' : 'unverified';
+  } catch {
+    return 'error';
+  }
+}
+
 export const authOptions: NextAuthOptions = {
-  adapter: PrismaAdapter(prisma) as NextAuthOptions['adapter'],
+  adapter,
   // NOTE on LAN/IP access: next-auth v4 does NOT have a `trustHost` config
   // option (that's a v5/Auth.js thing). In v4, origin detection is controlled
   // entirely by the AUTH_TRUST_HOST environment variable — see
@@ -107,11 +174,28 @@ export const authOptions: NextAuthOptions = {
     // aren't cleanly distinguishable from what this callback receives, and
     // requiring a verified email either way is a reasonable, explainable
     // rule rather than a gap worth the complexity of telling them apart.
-    async signIn({ account, profile }) {
+    async signIn({ user, account, profile }) {
       if (account?.provider === 'discord') {
         const discordProfile = profile as { email?: string | null; verified?: boolean } | undefined;
         if (discordProfile?.email && discordProfile.verified !== true) {
           return '/auth/error?error=discord_email_unverified';
+        }
+      }
+      if (account?.provider === 'github' && user.email) {
+        // The email only matters for TRUST when this GitHub account isn't
+        // already linked: a returning user is identified by GitHub's
+        // immutable numeric id (providerAccountId), not by their email, so
+        // they are never locked out by an email change on GitHub's side.
+        const alreadyLinked = await prisma.account.findUnique({
+          where: {
+            provider_providerAccountId: { provider: 'github', providerAccountId: account.providerAccountId },
+          },
+          select: { id: true },
+        });
+        if (!alreadyLinked) {
+          const check = await checkGithubEmailVerified(account.access_token, user.email);
+          if (check === 'unverified') return '/auth/error?error=github_email_unverified';
+          if (check === 'error') return '/auth/error?error=github_email_check_failed';
         }
       }
       return true;
@@ -129,7 +213,13 @@ export const authOptions: NextAuthOptions = {
       const dbUser = user as typeof user & { role: UserRole; trustScore: number; username: string | null; isBanned: boolean };
       if (session.user) {
         session.user.id = dbUser.id;
-        session.user.role = dbUser.role;
+        // NOV-4 (security review): a banned account keeps its User row (and
+        // can sign in again, since sessions are only cleared at ban time), so
+        // never let it carry a privileged role into a session: every
+        // `role === 'ADMINISTRATOR'` check in the app then fails closed for
+        // it, even on a route that forgot its own isBanned check. The ban
+        // flag itself is still passed through below.
+        session.user.role = dbUser.isBanned ? UserRole.GUEST : dbUser.role;
         session.user.trustScore = dbUser.trustScore;
         session.user.username = dbUser.username ?? undefined;
         session.user.isBanned = dbUser.isBanned;

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { findFamilyMatches, toISODateOnly } from '@/lib/hackFamily';
 import { PLATFORMS } from '@/types';
+import { checkPublicReadRateLimit, getClientIp, rateLimitedResponse } from '@/lib/rateLimit';
 
 // GET /api/submissions/check-similar-name?name=...&platform=...
 //
@@ -15,6 +16,10 @@ import { PLATFORMS } from '@/types';
 // phrasing doesn't silently create a second, disconnected entry for what's
 // actually the same hack).
 export async function GET(req: NextRequest) {
+  // Public endpoint with no session: limit per visitor IP (see rateLimitCore.ts).
+  const rlRead = await checkPublicReadRateLimit(getClientIp(req));
+  if (!rlRead.success) return rateLimitedResponse(rlRead);
+
   const { searchParams } = new URL(req.url);
   const name = searchParams.get('name')?.trim();
   const platform = searchParams.get('platform');

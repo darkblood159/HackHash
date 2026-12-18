@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { toISODateOnly } from '@/lib/hackFamily';
 import { AUTHORS_SELECT, flattenAuthors } from '@/lib/author';
+import { checkPublicReadRateLimit, getClientIp, rateLimitedResponse } from '@/lib/rateLimit';
 
 // GET /api/entries/hack-family/[id]
 //
@@ -21,6 +22,10 @@ import { AUTHORS_SELECT, flattenAuthors } from '@/lib/author';
 // visibility level as the rest of the browse-facing entries endpoints, no
 // auth required.
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
+  // Public endpoint with no session: limit per visitor IP (see rateLimitCore.ts).
+  const rlRead = await checkPublicReadRateLimit(getClientIp(_req));
+  if (!rlRead.success) return rateLimitedResponse(rlRead);
+
   const family = await prisma.hackFamily.findUnique({
     where: { id: params.id },
     select: {

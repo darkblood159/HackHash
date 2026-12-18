@@ -2,6 +2,15 @@
 import React from 'react';
 import Link from 'next/link';
 import { Lock, Users, GitBranch } from 'lucide-react';
+import type { Metadata } from 'next';
+
+// Rendered per request (not prerendered at build): canonical and link-preview URLs use the site address, which is only known at runtime.
+export const dynamic = 'force-dynamic';
+export const metadata: Metadata = {
+  title: 'About',
+  description: 'What HackHash is, how it verifies ROM hacks without ever uploading a game file, and who it is for.',
+  alternates: { canonical: '/about' },
+};
 
 export default function AboutPage() {
   return (

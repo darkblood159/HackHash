@@ -19,6 +19,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
+import { checkContentCreateRateLimit, rateLimitedResponse } from '@/lib/rateLimit';
 
 const addFormatSchema = z.object({
   format: z.string().trim().min(1, 'A format label is required').max(50),
@@ -34,6 +35,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (!session?.user?.id) {
     return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
   }
+
+  // Per-account limit on creating shared records (see rateLimitCore.ts).
+  const rlUser = await checkContentCreateRateLimit(session.user.id);
+  if (!rlUser.success) return rateLimitedResponse(rlUser);
   if (session.user.isBanned) {
     return NextResponse.json({ error: 'Your account has been banned' }, { status: 403 });
   }

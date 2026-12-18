@@ -2,6 +2,7 @@
 import React from 'react';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
+import { UgcLink } from '@/components/UgcLink';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { StatusBadge } from '@/components/ui/StatusBadge';
@@ -35,6 +36,11 @@ import { toISODateOnly } from '@/lib/hackFamily';
 import { AUTHORS_SELECT, flattenAuthors } from '@/lib/author';
 import { AUTHOR_SEPARATOR } from '@/lib/authorList';
 import { buildRomDownloadFilename, extensionOf } from '@/lib/romExtensions';
+import type { Metadata } from 'next';
+import { loadEntrySeo } from '@/lib/entrySeo';
+import { ROBOTS_INDEX, ROBOTS_NOINDEX } from '@/lib/seo';
+import { EntryJsonLd } from '@/components/EntryJsonLd';
+import { getSiteUrl } from '@/lib/siteUrl';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,6 +59,22 @@ function HashRow({ label, value }: { label: string; value: string }) {
       <span className="font-mono text-sm text-phosphor">{value}</span>
     </div>
   );
+}
+
+export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
+  const seo = await loadEntrySeo(params.id, getSiteUrl());
+  // Unknown, deleted, unapproved or disputed: do not let it be listed, and say nothing specific about it.
+  if (!seo || !seo.indexable) {
+    return { title: 'Submission', robots: ROBOTS_NOINDEX };
+  }
+  return {
+    title: seo.title,
+    description: seo.description,
+    robots: ROBOTS_INDEX,
+    alternates: { canonical: seo.path },
+    openGraph: { type: 'article', title: seo.title, description: seo.description, url: seo.path, siteName: 'HackHash' },
+    twitter: { card: 'summary_large_image', title: seo.title, description: seo.description },
+  };
 }
 
 export default async function SubmissionDetailPage({ params }: { params: { id: string } }) {
@@ -205,6 +227,7 @@ export default async function SubmissionDetailPage({ params }: { params: { id: s
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-12">
+      <EntryJsonLd submission={submission} siteUrl={getSiteUrl()} />
       {submission.deletedAt && isAdmin && (
         <div className="flex items-center justify-between gap-3 mb-6 p-3 rounded-lg border border-status-rejected/40 bg-status-rejected-bg">
           <p className="text-xs text-status-rejected">
@@ -389,19 +412,19 @@ export default async function SubmissionDetailPage({ params }: { params: { id: s
 
             <div className="flex flex-wrap gap-4 mt-4 pt-4 border-t border-border-subtle">
               {submission.sourceUrl && (
-                <a href={submission.sourceUrl} target="_blank" rel="noreferrer" className="text-xs text-phosphor flex items-center gap-1 hover:underline">
+                <UgcLink href={submission.sourceUrl} className="text-xs text-phosphor flex items-center gap-1 hover:underline">
                   <ExternalLink size={12} /> Source
-                </a>
+                </UgcLink>
               )}
               {submission.releasePageUrl && (
-                <a href={submission.releasePageUrl} target="_blank" rel="noreferrer" className="text-xs text-phosphor flex items-center gap-1 hover:underline">
+                <UgcLink href={submission.releasePageUrl} className="text-xs text-phosphor flex items-center gap-1 hover:underline">
                   <FileText size={12} /> Release page
-                </a>
+                </UgcLink>
               )}
               {submission.githubUrl && (
-                <a href={submission.githubUrl} target="_blank" rel="noreferrer" className="text-xs text-phosphor flex items-center gap-1 hover:underline">
+                <UgcLink href={submission.githubUrl} className="text-xs text-phosphor flex items-center gap-1 hover:underline">
                   <Github size={12} /> GitHub
-                </a>
+                </UgcLink>
               )}
             </div>
           </div>

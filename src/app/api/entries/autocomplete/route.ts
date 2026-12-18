@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { normalizeNameKey, relevanceScore } from '@/lib/hackFamily';
 import { PLATFORMS } from '@/types';
+import { checkPublicReadRateLimit, getClientIp, rateLimitedResponse } from '@/lib/rateLimit';
 
 // GET /api/entries/autocomplete?q=...&platform=...
 //
@@ -19,6 +20,10 @@ import { PLATFORMS } from '@/types';
 // families with at least one publicly-visible approved version (not
 // soft-deleted) are eligible, since this feeds a public-facing dropdown.
 export async function GET(req: NextRequest) {
+  // Public endpoint with no session: limit per visitor IP (see rateLimitCore.ts).
+  const rlRead = await checkPublicReadRateLimit(getClientIp(req));
+  if (!rlRead.success) return rateLimitedResponse(rlRead);
+
   const { searchParams } = new URL(req.url);
   const q = searchParams.get('q')?.trim();
   const platformParam = searchParams.get('platform');

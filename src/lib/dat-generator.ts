@@ -3,6 +3,7 @@ import { prisma } from './prisma';
 import { PLATFORM_LABELS } from '@/types';
 import { isMappingFieldKey, stripMappingValue } from './mappingFields';
 import { toISODateOnly, type DismissedPairExport } from './hackFamily';
+import { isSafeHttpUrl } from './safeUrl';
 
 interface DATHeader {
   name: string;
@@ -11,6 +12,8 @@ interface DATHeader {
   date: string;
   author: string;
   url: string;
+  // Platform code ("N64"), so a parser need not read it out of the name.
+  comment?: string;
 }
 
 interface DATMachine {
@@ -379,9 +382,12 @@ export async function getDetailedApprovedEntries(platform?: string): Promise<Det
           sha1: af.sha1,
         })) ?? [],
 
-        sourceUrl: sub?.sourceUrl ?? null,
-        releasePageUrl: sub?.releasePageUrl ?? null,
-        githubUrl: sub?.githubUrl ?? null,
+        // Exports are read by other people's tools, so a stored address that is not a
+        // plain http(s) link (a javascript: URL saved before validation existed) is left
+        // out. Valid ones are emitted exactly as stored so a re-import round-trips.
+        sourceUrl: isSafeHttpUrl(sub?.sourceUrl) ? (sub?.sourceUrl as string) : null,
+        releasePageUrl: isSafeHttpUrl(sub?.releasePageUrl) ? (sub?.releasePageUrl as string) : null,
+        githubUrl: isSafeHttpUrl(sub?.githubUrl) ? (sub?.githubUrl as string) : null,
         notes: sub?.notes ?? null,
 
         gameDatabaseLinks: m
@@ -452,7 +458,15 @@ export function extensionForFormat(format: 'xml' | 'json' | 'csv' | 'detailed'):
 
 // ─── Fetch header settings ────────────────────────────────────────────────────
 
-export async function getDATHeader(platform?: string): Promise<DATHeader> {
+// The header name/description is what ROM managers use to name folders:
+// "Nintendo 64 - Romhacks (HackHash)".
+//
+// `legacyNames` keeps the old "HackHash Community (N64)" form, for one reader:
+// Hasheous's parser takes the console from the LAST bracket of <name>, so the
+// new form would file every console as "HackHash". It downloads the all-platforms
+// XML zip with no `names` parameter, so that route defaults to legacy. Remove
+// this once Hasheous's parser understands the new form.
+export async function getDATHeader(platform?: string, legacyNames = false): Promise<DATHeader> {
   const settings = await prisma.siteSetting.findMany({
     where: { key: { in: ['dat_name', 'dat_description', 'dat_url', 'dat_author'] } },
   });
@@ -461,9 +475,17 @@ export async function getDATHeader(platform?: string): Promise<DATHeader> {
   const baseName = map['dat_name'] ?? 'HackHash Community';
   const baseDescription = map['dat_description'] ?? 'Community-driven ROM Hack database';
 
+  const label = platform ? (PLATFORM_LABELS as Record<string, string>)[platform] ?? platform : 'All Platforms';
+  // sanitizeForFilename: a "/" ("Genesis / Mega Drive") would break a folder name.
+  const consoleName = `${sanitizeForFilename(label)} - Romhacks (HackHash)`;
+  const legacyName = platform ? `${baseName} (${platform})` : baseName;
+  const legacyDescription = platform ? `${baseDescription} — ${platform} only` : baseDescription;
+
   return {
-    name: platform ? `${baseName} (${platform})` : baseName,
-    description: platform ? `${baseDescription} — ${platform} only` : baseDescription,
+    name: legacyNames ? legacyName : consoleName,
+    description: legacyNames ? legacyDescription : consoleName,
+    // New form only: the legacy output stays exactly as it was.
+    ...(!legacyNames && platform ? { comment: platform } : {}),
     version: new Date().toISOString().split('T')[0].replace(/-/g, ''),
     date: new Date().toISOString().split('T')[0],
     author: map['dat_author'] ?? 'HackHash Community',
@@ -512,7 +534,7 @@ export function generateDATXML(header: DATHeader, machines: DATMachine[]): strin
 \t\t<version>${header.version}</version>
 \t\t<date>${header.date}</date>
 \t\t<author>${escapeXml(header.author)}</author>
-\t\t<url>${escapeXml(header.url)}</url>
+\t\t<url>${escapeXml(header.url)}</url>${header.comment ? `\n\t\t<comment>${escapeXml(header.comment)}</comment>` : ''}
 \t</header>
 ${machineBlocks}
 </datafile>`;

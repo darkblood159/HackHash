@@ -5,6 +5,8 @@ import { Link2, ExternalLink, Clock, CheckCircle2, AlertTriangle } from 'lucide-
 import { isMappingFieldKey, stripMappingValue } from '@/lib/mappingFields';
 import { getIGDBGameUrl } from '@/lib/hasheous';
 import { formatDistanceToNow } from 'date-fns';
+import { UgcLink } from '@/components/UgcLink';
+import { safeHref } from '@/lib/safeUrl';
 
 // Used only to build the /games/details/{id}-{slug} URL shape for LaunchBox
 // — see the launchboxId override in the render loop below for why this is
@@ -258,16 +260,14 @@ export function MappingsDisplay({ mapping, hackName }: { mapping: MappingValues;
                 <span className="text-[10px] text-text-muted uppercase tracking-wider shrink-0 w-32">
                   {label}
                 </span>
-                {href ? (
-                  <a
+                {safeHref(href) ? (
+                  <UgcLink
                     href={href}
-                    target="_blank"
-                    rel="noreferrer"
                     className={`text-xs font-mono ${color} hover:underline flex items-center gap-1 truncate`}
                   >
                     {displayValue}
                     <ExternalLink size={9} className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  </a>
+                  </UgcLink>
                 ) : (
                   <span className={`text-xs font-mono ${color} truncate`} title={key === 'igdbId' ? 'IGDB numeric ID — the direct link needs a slug IGDB only exposes separately; this gets fetched automatically on the next background sync, or use "Force re-check" below to fetch it now' : undefined}>
                     {displayValue}
