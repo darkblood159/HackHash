@@ -5,6 +5,8 @@ import { prisma } from '@/lib/prisma';
 import { UgcLink } from '@/components/UgcLink';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
+import { getTrustTier } from '@/lib/trust';
+import { canBulkSubmit } from '@/lib/bulkLimits';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { PlatformBadge } from '@/components/ui/PlatformBadge';
 import { TagBadge } from '@/components/ui/TagBadge';
@@ -371,12 +373,14 @@ export default async function SubmissionDetailPage({ params }: { params: { id: s
         </Link>
         {/* The same prefill, for adding SEVERAL versions (and their patches) in
             one go — see src/components/bulk/BulkSubmitForm.tsx. */}
-        <Link
-          href={`/submit/bulk?fromSubmission=${submission.id}`}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border border-dashed border-phosphor/40 text-phosphor hover:bg-phosphor/10 transition-colors"
-        >
-          <ListPlus size={12} /> Add several versions
-        </Link>
+        {session?.user && canBulkSubmit(getTrustTier(session.user.trustScore), session.user.role) && (
+          <Link
+            href={`/submit/bulk?fromSubmission=${submission.id}`}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border border-dashed border-phosphor/40 text-phosphor hover:bg-phosphor/10 transition-colors"
+          >
+            <ListPlus size={12} /> Add several versions
+          </Link>
+        )}
       </div>
 
       {submission.versionChangelog && (

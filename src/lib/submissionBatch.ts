@@ -7,8 +7,15 @@
 // verification. Nothing here grants any shortcut to approval.
 
 import { prisma } from './prisma';
+import { areBulkSubmitsDisabled } from './siteSettings';
 import { getTrustTier } from './trust';
-import { bulkLimitsFor, BULK_BATCH_OPEN_HOURS, type BulkLimits } from './bulkLimits';
+import {
+  canBulkSubmit,
+  BULK_LIMITS,
+  BULK_SUBMIT_ROLE_MESSAGE,
+  BULK_BATCH_OPEN_HOURS,
+  type BulkLimits,
+} from './bulkLimits';
 
 /** A refusal with the HTTP status the route should answer with. */
 export class BatchError extends Error {
@@ -20,22 +27,25 @@ export class BatchError extends Error {
 }
 
 /**
- * Limits for this account, from the LIVE database row — not the session,
+ * Limits for this account — or a 403 if it may not bulk submit — from the LIVE database row — not the session,
  * whose role/trustScore can be stale until the next token refresh (the same
  * reason createSubmissionCore reads the role from the database).
  */
 export async function getBulkLimitsForUser(userId: string): Promise<BulkLimits> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { trustScore: true, role: true } });
   if (!user) throw new BatchError(401, 'Account not found');
-  return bulkLimitsFor(getTrustTier(user.trustScore), user.role);
+  if (!canBulkSubmit(getTrustTier(user.trustScore), user.role)) throw new BatchError(403, BULK_SUBMIT_ROLE_MESSAGE);
+  return BULK_LIMITS;
 }
 
 /**
  * Loads a batch that `userId` may still add to. "Not found" and "not yours"
  * are deliberately the same 404, so a caller can't probe which batch ids
- * exist. Throws BatchError otherwise.
+ * exist. Throws BatchError otherwise, including when the account may no
+ * longer bulk submit.
  */
 export async function loadOpenBatch(batchId: string, userId: string) {
+  await getBulkLimitsForUser(userId);
   const batch = await prisma.submissionBatch.findUnique({ where: { id: batchId } });
   if (!batch || batch.submittedById !== userId) {
     throw new BatchError(404, 'Batch not found — start a new one.');
@@ -85,4 +95,20 @@ export async function createBatchForUser(userId: string, header: { hackName: str
     data: { submittedById: userId, hackName: header.hackName, platform: header.platform as never },
   });
   return { batch, limits, batchesUsedToday: recent + 1 };
+}
+
+/**
+ * The batch id if `claimed` is this user's own open batch and bulk is on,
+ * else null (the caller then uses the ordinary limiter). Same rule as the
+ * single-request patch route.
+ */
+export async function verifiedBulkClaim(claimed: string | null, userId: string): Promise<string | null> {
+  if (!claimed || claimed.length > 64 || (await areBulkSubmitsDisabled())) return null;
+  try {
+    await loadOpenBatch(claimed, userId);
+    return claimed;
+  } catch (err) {
+    if (err instanceof BatchError) return null;
+    throw err;
+  }
 }

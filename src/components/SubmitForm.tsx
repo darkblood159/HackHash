@@ -23,6 +23,8 @@ import { parseRomFilename } from '@/lib/filenameParser';
 import { MAPPING_FIELD_KEYS } from '@/lib/mappingFields';
 import { PATCH_TYPES, patchTypeLabel } from '@/lib/patchTypes';
 import { PatchDropzone, type ParsedPatch } from './PatchDropzone';
+import { IgdbSuggest, type IgdbSuggestion } from './IgdbSuggest';
+import { attachPatch } from '@/lib/attachPatch';
 import { SubmissionPreviewOverlay, type SubmissionPreviewData, type SubmissionPreviewFields } from './SubmissionPreview';
 
 interface FormState {
@@ -123,6 +125,11 @@ export function SubmitForm() {
   const [duplicateWarning, setDuplicateWarning] = useState<{ id: string; hackName: string } | null>(null);
   const [potentialDupes, setPotentialDupes] = useState<Array<{ id: string; hackName: string }>>([]);
   const [success, setSuccess] = useState<string | null>(null);
+  // The dropped patch file, uploaded right after the submission is created.
+  const [patchFile, setPatchFile] = useState<File | null>(null);
+  const [patchStatus, setPatchStatus] = useState<{ state: 'uploading' | 'done' | 'failed'; message?: string; percent?: number } | null>(null);
+  // Set only by pressing "Verify IGDB".
+  const [verifiedIgdb, setVerifiedIgdb] = useState<IgdbSuggestion | null>(null);
   const [changeRequestSubmitted, setChangeRequestSubmitted] = useState<string | null>(null);
   const [justPromoted, setJustPromoted] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -301,7 +308,26 @@ export function SubmitForm() {
   // result, not something to guard against. patchType is the one
   // exception — left alone when the extension isn't recognized, so this
   // never silently overwrites a correct manual pick with nothing.
-  const applyPatchParse = ({ patchType, patchFilename, patchSha1 }: ParsedPatch) => {
+  // A guess verified from one base ROM (or one file) doesn't carry over to another.
+  const guessContext = `${romInfo?.sha1 ?? ''}|${baseRom?.id ?? ''}`;
+  useEffect(() => {
+    if (!verifiedIgdb) return;
+    setForm((f) => (f.igdbId === verifiedIgdb.igdbId ? { ...f, igdbId: '' } : f));
+    setVerifiedIgdb(null);
+    // Only when the file or base ROM changes, not when the verification itself does.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guessContext]);
+
+  const uploadPatch = async (submissionId: string, file: File) => {
+    setPatchStatus({ state: 'uploading' });
+    const result = await attachPatch(submissionId, file, {
+      onPercent: (percent) => setPatchStatus({ state: 'uploading', percent }),
+    });
+    setPatchStatus(result.ok ? { state: 'done' } : { state: 'failed', message: result.message });
+  };
+
+  const applyPatchParse = ({ patchType, patchFilename, patchSha1, file }: ParsedPatch) => {
+    setPatchFile(file);
     setForm((f) => ({
       ...f,
       patchFilename,
@@ -438,6 +464,11 @@ export function SubmitForm() {
   }, [fromSubmissionId]);
 
   const handleFileProcessed = async (info: ROMFileInfo) => {
+    // A different ROM after "Re-hash": the old ROM's patch must not go with it.
+    if (romInfo && romInfo.sha1 !== info.sha1 && patchFile) {
+      setPatchFile(null);
+      setForm((f) => ({ ...f, patchFilename: '', patchSha1: '', patchType: '' }));
+    }
     setRomInfo(info);
     setEarlyDuplicate(null);
 
@@ -612,6 +643,7 @@ export function SubmitForm() {
           patchType: form.patchType || undefined,
           patchFilename: form.patchFilename || undefined,
           patchSha1: form.patchSha1 || undefined,
+          igdbSlug: verifiedIgdb && verifiedIgdb.igdbId === form.igdbId ? verifiedIgdb.igdbSlug ?? undefined : undefined,
           baseRomId: baseRom!.id,
           franchiseId: franchise?.id,
           notes: form.notes || undefined,
@@ -659,6 +691,7 @@ export function SubmitForm() {
       }
 
       setSuccess(data.submission.id);
+      if (patchFile) await uploadPatch(data.submission.id, patchFile);
     } catch {
       setError('Network error — please try again');
     } finally {
@@ -768,12 +801,19 @@ export function SubmitForm() {
           Since this exact file is already in the database, what you entered was submitted as a proposed update to the
           existing entry instead of a new one — an admin will review it.
         </p>
+        {patchFile && (
+          <p className="text-sm text-status-pending mb-6 max-w-md mx-auto">
+            Your patch file was not uploaded. If the entry has none, open it and attach it there.
+          </p>
+        )}
         <div className="flex gap-3 justify-center">
           <Button variant="secondary" onClick={() => router.push(`/submissions/${changeRequestSubmitted}`)}>View entry</Button>
           <Button
             variant="ghost"
             onClick={() => {
               setChangeRequestSubmitted(null);
+              setPatchFile(null);
+              setVerifiedIgdb(null);
               setEarlyDuplicate(null);
               setRomInfo(null);
               setForm(initialForm);
@@ -810,9 +850,23 @@ export function SubmitForm() {
             </p>
           </div>
         )}
+        {patchFile && patchStatus && (
+          <div className="max-w-md mx-auto mb-6 text-sm">
+            {patchStatus.state === 'uploading' && (
+              <p className="text-text-secondary">Uploading patch{patchStatus.percent != null ? ` ${patchStatus.percent}%` : ''}… keep this page open.</p>
+            )}
+            {patchStatus.state === 'done' && <p className="text-phosphor">Patch file uploaded.</p>}
+            {patchStatus.state === 'failed' && (
+              <div className="p-3 rounded-lg border border-status-rejected/30 bg-status-rejected-bg text-status-rejected">
+                <p className="mb-2">The hack was submitted, but the patch wasn&apos;t uploaded: {patchStatus.message}</p>
+                <button type="button" className="underline" onClick={() => uploadPatch(success, patchFile)}>Try the upload again</button>
+              </div>
+            )}
+          </div>
+        )}
         <div className="flex gap-3 justify-center">
-          <Button variant="secondary" onClick={() => router.push(`/submissions/${success}`)}>View submission</Button>
-          <Button variant="ghost" onClick={() => { setSuccess(null); setJustPromoted(false); setRomInfo(null); setForm(initialForm); setStep(1); }}>
+          <Button variant="secondary" disabled={patchStatus?.state === 'uploading'} onClick={() => router.push(`/submissions/${success}`)}>View submission</Button>
+          <Button variant="ghost" disabled={patchStatus?.state === 'uploading'} onClick={() => { setPatchFile(null); setPatchStatus(null); setVerifiedIgdb(null); setSuccess(null); setJustPromoted(false); setRomInfo(null); setForm(initialForm); setStep(1); }}>
             Submit another
           </Button>
         </div>
@@ -904,6 +958,17 @@ export function SubmitForm() {
               </div>
             </div>
           )}
+
+          {/* Guessed IGDB link. Ignored unless verified. */}
+          <IgdbSuggest
+            key={romInfo.sha1}
+            hash={romInfo}
+            baseRomId={baseRom?.id ?? null}
+            igdbId={form.igdbId}
+            verified={verifiedIgdb}
+            onVerify={(s) => { setVerifiedIgdb(s); update('igdbId', s.igdbId); }}
+            onUndo={() => { setVerifiedIgdb(null); update('igdbId', ''); }}
+          />
 
           {/* Game database mappings — near the top so submitters see it early, but
               collapsible so it doesn't intimidate or clutter the required fields */}
@@ -1168,6 +1233,12 @@ export function SubmitForm() {
             </summary>
             <div className="px-4 pb-4 space-y-4">
               <PatchDropzone onParsed={applyPatchParse} />
+              {patchFile && (
+                <p className="text-xs text-text-secondary">
+                  <span className="font-mono">{patchFile.name}</span> will be uploaded when you submit.{' '}
+                  <button type="button" className="underline" onClick={() => { setPatchFile(null); setForm((f) => ({ ...f, patchFilename: '', patchSha1: '', patchType: '' })); }}>Remove</button>
+                </p>
+              )}
               <div className="grid sm:grid-cols-2 gap-5">
                 <Field label="Patch type" autoFilled={autoFilledFields.has('patchType')}>
                   <select className={inputClass} value={form.patchType} onChange={(e) => update('patchType', e.target.value)}>

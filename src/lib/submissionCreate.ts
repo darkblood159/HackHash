@@ -33,7 +33,7 @@ import { PLATFORMS } from '@/types';
 import { stripMappingValues } from '@/lib/mappingFields';
 import { ensureTagsExist } from '@/lib/tags';
 import { LANGUAGE_CODES } from '@/lib/languages';
-import { resolveOrCreateFamily, propagateSharedFields, propagateTags, resolveReleaseFields } from '@/lib/hackFamily';
+import { resolveOrCreateFamily, normalizeNameKey, propagateSharedFields, propagateTags, resolveReleaseFields } from '@/lib/hackFamily';
 import { validateBaseRomAssignment, BaseRomAssignError } from '@/lib/baseRom';
 import { validateFranchiseAssignment, propagateFranchise, FranchiseAssignError } from '@/lib/franchise';
 import { validateAuthorAssignments, propagateAuthors, authorsCacheString, AuthorAssignError, MAX_AUTHORS_PER_SUBMISSION, type AuthorSummary } from '@/lib/author';
@@ -118,6 +118,8 @@ export const createSubmissionSchema = z.object({
   applyToAllVersions: z.boolean().optional(),
   // Game database mappings
   igdbId: z.string().max(100).optional(),
+  // Sent with a verified IGDB suggestion so the link works straight away.
+  igdbSlug: z.string().max(200).regex(/^[a-z0-9-]+$/).optional(),
   theGamesDBId: z.string().max(100).optional(),
   launchboxId: z.string().max(100).optional(),
   steamGridDBId: z.string().max(100).optional(),
@@ -243,7 +245,7 @@ export async function createSubmissionCore(
     throw new SubmissionCreateError(409, { error: 'Duplicate SHA1 found', duplicate: existing });
   }
 
-  if (batchId) await enforceBatchRules(batchId, userId, data.version, sha1);
+  if (batchId) await enforceBatchRules(batchId, userId, data, sha1);
 
   // A full date, when provided, always wins and releaseYear is derived
   // from it — see resolveReleaseFields()'s own comment in hackFamily.ts.
@@ -314,7 +316,8 @@ export async function createSubmissionCore(
     wikipediaUrl: data.wikipediaUrl || null,
   });
   if (Object.values(mappingFields).some(Boolean)) {
-    const mapping = await prisma.gameMapping.create({ data: mappingFields });
+    const igdbSlug = mappingFields.igdbId ? data.igdbSlug : undefined;
+    const mapping = await prisma.gameMapping.create({ data: { ...mappingFields, ...(igdbSlug ? { igdbSlug } : {}) } });
     await prisma.submission.update({ where: { id: submission.id }, data: { gameMappingId: mapping.id } });
   }
 
@@ -443,7 +446,12 @@ export async function createSubmissionCore(
  * The exact-SHA-1-duplicate rule is the same one every submission already
  * gets, so it isn't repeated here.
  */
-async function enforceBatchRules(batchId: string, userId: string, version: string, sha1: string) {
+async function enforceBatchRules(
+  batchId: string,
+  userId: string,
+  { hackName, platform, version }: { hackName: string; platform: string; version: string },
+  sha1: string
+) {
   try {
     const limits = await getBulkLimitsForUser(userId);
     const used = await countBatchRows(batchId);
@@ -457,8 +465,14 @@ async function enforceBatchRules(batchId: string, userId: string, version: strin
     throw err;
   }
 
-  const inBatch = await prisma.submission.findMany({ where: { batchId }, select: { version: true } });
-  if (inBatch.some((row) => versionKey(row.version) === versionKey(version))) {
+  // Per hack, not per batch: a queue batch holds many hacks, each with its own "1.0".
+  const inBatch = await prisma.submission.findMany({
+    where: { batchId },
+    select: { version: true, hackName: true, platform: true },
+  });
+  const sameHack = (row: { hackName: string; platform: string }) =>
+    row.platform === platform && normalizeNameKey(row.hackName) === normalizeNameKey(hackName);
+  if (inBatch.some((row) => sameHack(row) && versionKey(row.version) === versionKey(version))) {
     throw new SubmissionCreateError(409, {
       error: `A version labelled "${version.trim()}" is already in this batch — each version in a batch needs its own label.`,
     });

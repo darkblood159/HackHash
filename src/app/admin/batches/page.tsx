@@ -51,7 +51,7 @@ export default async function AdminBatchesPage() {
       <div>
         <h1 className="font-display text-2xl font-bold">Bulk batches</h1>
         <p className="text-text-secondary text-sm mt-1 max-w-2xl">
-          Each row below is one "submit several versions at once" session. Its entries are ordinary pending
+          Each row below is one bulk session: several versions of a hack, or a queue of different hacks. Its entries are ordinary pending
           submissions that go through normal verification. If a whole batch is wrong — say the wrong base ROM was
           picked once and applied to every version — reject its pending entries here in one step. Entries already
           approved by the community are left alone, and no trust penalty is applied.

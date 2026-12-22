@@ -26,8 +26,9 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { checkPatchChunkRateLimit, checkPatchUploadRateLimit, rateLimitedResponse } from '@/lib/rateLimit';
+import { checkBulkPatchUploadRateLimit, checkPatchChunkRateLimit, checkPatchUploadRateLimit, rateLimitedResponse } from '@/lib/rateLimit';
 import { arePatchUploadsDisabled, PATCH_UPLOADS_DISABLED_MESSAGE } from '@/lib/siteSettings';
+import { verifiedBulkClaim } from './submissionBatch';
 import { canManagePatchFile, isPrivilegedPatchRole } from './patchPermissions';
 import { type PatchTypeValue, patchTypeLabel } from './patchTypes';
 import { validatePatchSample } from './patchValidation';
@@ -71,7 +72,11 @@ export interface PatchUploadUser {
 export async function requirePatchUploadUser(opts: {
   killSwitch: boolean;
   rateLimit: 'start' | 'chunk';
-}): Promise<{ ok: true; user: PatchUploadUser } | { ok: false; response: NextResponse }> {
+  /** `?batch=` on a start request. Only honoured if verified. */
+  claimedBatchId?: string | null;
+}): Promise<
+  { ok: true; user: PatchUploadUser; bulkBatchId: string | null } | { ok: false; response: NextResponse }
+> {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
     return { ok: false, response: jsonNoStore({ error: 'Unauthorized' }, 401) };
@@ -85,14 +90,18 @@ export async function requirePatchUploadUser(opts: {
       response: jsonNoStore({ error: PATCH_UPLOADS_DISABLED_MESSAGE, uploadsDisabled: true }, 503),
     };
   }
+  const bulkBatchId =
+    opts.rateLimit === 'start' ? await verifiedBulkClaim(opts.claimedBatchId ?? null, session.user.id) : null;
   const limit =
-    opts.rateLimit === 'start'
-      ? await checkPatchUploadRateLimit(session.user.id)
-      : await checkPatchChunkRateLimit(session.user.id);
+    opts.rateLimit !== 'start'
+      ? await checkPatchChunkRateLimit(session.user.id)
+      : bulkBatchId
+        ? await checkBulkPatchUploadRateLimit(session.user.id)
+        : await checkPatchUploadRateLimit(session.user.id);
   if (!limit.success) {
     return { ok: false, response: rateLimitedResponse(limit) };
   }
-  return { ok: true, user: { id: session.user.id, role: session.user.role } };
+  return { ok: true, user: { id: session.user.id, role: session.user.role }, bulkBatchId };
 }
 
 // ── submission lookup + permission ─────────────────────────────────────

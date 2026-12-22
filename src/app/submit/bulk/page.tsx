@@ -6,6 +6,7 @@
 import React, { Suspense } from 'react';
 import Link from 'next/link';
 import { BulkSubmitForm } from '@/components/bulk/BulkSubmitForm';
+import { BulkGate } from '@/components/bulk/BulkGate';
 
 export const metadata = {
   title: 'Submit several versions — HackHash',
@@ -28,9 +29,11 @@ export default function BulkSubmitPage() {
       </div>
       {/* useSearchParams() (reads ?from=) needs a Suspense boundary in the
           App Router, same as /submit. */}
-      <Suspense fallback={<div className="h-24 rounded-lg bg-bg-elevated border border-border animate-pulse" />}>
-        <BulkSubmitForm />
-      </Suspense>
+      <BulkGate>
+        <Suspense fallback={<div className="h-24 rounded-lg bg-bg-elevated border border-border animate-pulse" />}>
+          <BulkSubmitForm />
+        </Suspense>
+      </BulkGate>
     </div>
   );
 }

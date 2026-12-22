@@ -1,13 +1,20 @@
 // src/app/submit/page.tsx
 import React, { Suspense } from 'react';
 import Link from 'next/link';
+import { getServerSession } from 'next-auth';
 import { SubmitForm } from '@/components/SubmitForm';
+import { authOptions } from '@/lib/auth';
+import { getTrustTier } from '@/lib/trust';
+import { canBulkSubmit } from '@/lib/bulkLimits';
 
 export const metadata = {
   title: 'Submit a ROM hack — HackHash',
 };
 
-export default function SubmitPage() {
+export default async function SubmitPage() {
+  const user = (await getServerSession(authOptions))?.user;
+  const showBulk = !!user && canBulkSubmit(getTrustTier(user.trustScore), user.role);
+
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
       <div className="mb-10">
@@ -17,10 +24,15 @@ export default function SubmitPage() {
           Hash your file locally, fill in what you know, and the community takes it from there.
           Your ROM never leaves this browser tab.
         </p>
-        <p className="text-xs text-text-muted mt-3">
-          Have several versions of the same hack?{' '}
-          <Link href="/submit/bulk" className="text-phosphor hover:underline">Submit them all at once</Link>.
-        </p>
+        {showBulk && (
+          <p className="text-xs text-text-muted mt-3">
+            Have several versions of the same hack?{' '}
+            <Link href="/submit/bulk" className="text-phosphor hover:underline">Submit them all at once</Link>.
+            <br />
+            Have lots of different hacks?{' '}
+            <Link href="/submit/queue" className="text-phosphor hover:underline">Queue them up</Link>.
+          </p>
+        )}
       </div>
       {/* useSearchParams() (used below to read ?fromSubmission=) requires a
           Suspense boundary in the App Router, or `next build` fails static

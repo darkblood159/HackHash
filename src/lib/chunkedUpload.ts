@@ -59,6 +59,8 @@ export type ChunkedUploadResult =
 export interface ChunkedUploadOptions {
   submissionId: string;
   file: File;
+  /** Bulk/queue rows only: selects the bulk upload allowance. */
+  batchId?: string;
   onProgress?: (progress: ChunkedUploadProgress) => void;
   signal?: AbortSignal;
 }
@@ -231,7 +233,7 @@ const CANCELLED: ChunkedUploadResult = {
  * as the single-request upload) or a failure the caller can show.
  */
 export async function uploadFileChunked(opts: ChunkedUploadOptions): Promise<ChunkedUploadResult> {
-  const { submissionId, file, onProgress, signal } = opts;
+  const { submissionId, file, batchId, onProgress, signal } = opts;
   const base = `/api/submissions/${submissionId}/patch/uploads`;
   const total = file.size;
   const report = (sent: number) => onProgress?.({ sent: Math.min(sent, total), total });
@@ -275,7 +277,11 @@ export async function uploadFileChunked(opts: ChunkedUploadOptions): Promise<Chu
     // delete, and it counts toward the per-user cap of open uploads until the
     // 24-hour sweep (two quick cancels could block uploading for a day). The
     // request is tiny, so let it finish and clean up if the user cancelled.
-    const started = await jsonRequest('POST', base, { fileName: file.name, size: total });
+    const started = await jsonRequest(
+      'POST',
+      batchId ? `${base}?batch=${encodeURIComponent(batchId)}` : base,
+      { fileName: file.name, size: total }
+    );
     const newId = asString(started.data.uploadId);
     if (signal?.aborted) {
       if (started.status === 201 && newId !== null) {

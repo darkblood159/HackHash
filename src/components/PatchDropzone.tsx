@@ -31,11 +31,17 @@ import React, { useCallback, useRef, useState } from 'react';
 import { clsx } from 'clsx';
 import { Upload, FileCheck, AlertCircle, Loader2 } from 'lucide-react';
 import { patchTypeFromFilename, sha1Hex, HashingUnavailableError, type PatchTypeValue } from '@/lib/patchTypes';
+import { classifyArchive } from '@/lib/archiveExtract';
+import { expandDropped } from '@/lib/bulkIntake';
+import { CHUNKED_UPLOAD_THRESHOLD_BYTES } from '@/lib/patchUploadChunking';
 
 export interface ParsedPatch {
   patchType: PatchTypeValue | null;
   patchFilename: string;
+  /** '' for files too large to hash in the browser; the server computes it on upload. */
   patchSha1: string;
+  /** The file itself, so the form can upload it once the submission exists. */
+  file: File;
 }
 
 export function PatchDropzone({ onParsed }: { onParsed: (result: ParsedPatch) => void }) {
@@ -49,9 +55,23 @@ export function PatchDropzone({ onParsed }: { onParsed: (result: ParsedPatch) =>
     setProcessing(true);
     setError(null);
     try {
-      const patchSha1 = await sha1Hex(file);
-      const patchType = patchTypeFromFilename(file.name);
-      const result: ParsedPatch = { patchType, patchFilename: file.name, patchSha1 };
+      // A zip/7z/rar/gz is opened here so the patch inside is what gets uploaded.
+      let patch = file;
+      if (classifyArchive(file.name).kind !== 'none') {
+        const opened = await expandDropped(file, 'patch');
+        if (opened.files.length !== 1) {
+          setError(
+            opened.files.length > 1
+              ? `That archive holds ${opened.files.length} patches. Extract it and drop the one for this ROM.`
+              : opened.notes[0] ?? 'No patch file found in that archive.'
+          );
+          return;
+        }
+        patch = opened.files[0];
+      }
+      const patchSha1 = patch.size > CHUNKED_UPLOAD_THRESHOLD_BYTES ? '' : await sha1Hex(patch);
+      const patchType = patchTypeFromFilename(patch.name);
+      const result: ParsedPatch = { patchType, patchFilename: patch.name, patchSha1, file: patch };
       setLastResult(result);
       onParsed(result);
     } catch (err) {
@@ -106,7 +126,7 @@ export function PatchDropzone({ onParsed }: { onParsed: (result: ParsedPatch) =>
             {processing ? 'Reading patch file…' : dragging ? 'Drop to parse' : 'Drop the patch file here, or click to browse'}
           </p>
           <p className="text-text-muted text-xs mt-0.5">
-            Fills in type, filename, and SHA-1 below — hashed locally, the file itself is never uploaded
+            Fills in the details below. The patch is uploaded when you submit.
           </p>
         </div>
         <input ref={inputRef} type="file" className="hidden" onChange={(e) => handleFiles(e.target.files)} />

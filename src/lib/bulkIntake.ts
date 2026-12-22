@@ -21,8 +21,8 @@ import {
   pickAutoPatchCandidate,
   type ArchiveCandidate,
 } from './archiveExtract';
-import { looksLikeKnownNonRomFile } from './romExtensions';
-import { patchTypeFromFilename } from './patchTypes';
+import { extensionOf, looksLikeKnownNonRomFile, looksLikeRomFile } from './romExtensions';
+import { patchTypeFromFilename, type PatchTypeValue } from './patchTypes';
 
 export type IntakeKind = 'rom' | 'patch';
 
@@ -49,6 +49,26 @@ function selectFromArchive(kind: IntakeKind, candidates: ArchiveCandidate[]): Ar
   // rule — exactly one plausible file is taken, anything less certain isn't.
   const only = kind === 'rom' ? pickAutoCandidate(candidates) : pickAutoPatchCandidate(candidates);
   return only ? [only] : [];
+}
+
+type OpenedArchive = Extract<Awaited<ReturnType<typeof readZipCandidates | typeof read7zCandidates>>, { ok: true }>;
+
+async function extractAll(file: File, archive: OpenedArchive, chosen: ArchiveCandidate[], notes: string[]): Promise<File[]> {
+  const files: File[] = [];
+  let total = 0;
+  for (const c of chosen) {
+    total += c.size ?? 0;
+    if (total > MAX_TOTAL_EXTRACT_BYTES) {
+      notes.push(`${file.name}: too much to open at once — opened ${files.length} of ${chosen.length} files. Drop the rest separately.`);
+      break;
+    }
+    try {
+      files.push(wrap(await archive.extract(c.path), c.basename, file.lastModified));
+    } catch (err) {
+      notes.push(`${file.name} › ${c.basename}: ${err instanceof Error ? err.message : "couldn't be extracted"}`);
+    }
+  }
+  return files;
 }
 
 export async function expandDropped(file: File, kind: IntakeKind): Promise<IntakeResult> {
@@ -79,19 +99,7 @@ export async function expandDropped(file: File, kind: IntakeKind): Promise<Intak
       out.notes.push(`${file.name}: no ${what} files found inside.`);
       return out;
     }
-    let total = 0;
-    for (const c of chosen) {
-      total += c.size ?? 0;
-      if (total > MAX_TOTAL_EXTRACT_BYTES) {
-        out.notes.push(`${file.name}: too much to open at once — opened ${out.files.length} of ${chosen.length} files. Drop the rest separately.`);
-        break;
-      }
-      try {
-        out.files.push(wrap(await outcome.extract(c.path), c.basename, file.lastModified));
-      } catch (err) {
-        out.notes.push(`${file.name} › ${c.basename}: ${err instanceof Error ? err.message : "couldn't be extracted"}`);
-      }
-    }
+    out.files.push(...(await extractAll(file, outcome, chosen, out.notes)));
     return out;
   }
 
@@ -105,6 +113,85 @@ export async function expandDropped(file: File, kind: IntakeKind): Promise<Intak
     out.notes.push(`${file.name}: skipped — not a recognised patch type (.ips, .bps, .ups, .xdelta, .ppf, .aps).`);
   } else {
     out.files.push(file);
+  }
+  return out;
+}
+
+// ─── One box for both ──────────────────────────────────────────────────────
+
+export interface MixedIntakeResult {
+  roms: File[];
+  patches: Array<{ file: File; patchType: PatchTypeValue | null }>;
+  notes: string[];
+}
+
+/**
+ * For a patch saved under an unexpected extension: the format's opening bytes.
+ * A browser-side guess only — the server still checks every upload itself.
+ * IPS also needs its "EOF" ending, so a text file that starts "PATCH NOTES"
+ * isn't mistaken for one.
+ */
+async function sniffPatchType(file: File): Promise<PatchTypeValue | null> {
+  try {
+    const bytes = async (blob: Blob) => Array.from(new Uint8Array(await blob.arrayBuffer()));
+    const head = await bytes(file.slice(0, 5));
+    const text = String.fromCharCode(...head);
+    if (text === 'PATCH') return String.fromCharCode(...(await bytes(file.slice(-3)))) === 'EOF' ? 'IPS' : null;
+    if (text.startsWith('BPS1')) return 'BPS';
+    if (text.startsWith('UPS1')) return 'UPS';
+    if (text.startsWith('APS1')) return 'APS';
+    if (/^PPF\d\d$/.test(text)) return 'PPF';
+    if (head[0] === 0xd6 && head[1] === 0xc3 && head[2] === 0xc4 && head[3] === 0x00) return 'XDELTA';
+  } catch {
+    /* unreadable: the hashing step reports it */
+  }
+  return null;
+}
+
+async function sortFile(file: File, out: MixedIntakeResult): Promise<void> {
+  let patchType = patchTypeFromFilename(file.name);
+  if (!patchType && !looksLikeRomFile(file.name)) patchType = await sniffPatchType(file);
+  if (patchType) out.patches.push({ file, patchType });
+  else if (looksLikeKnownNonRomFile(file.name)) out.notes.push(`${file.name}: skipped — that doesn't look like a ROM or a patch.`);
+  else out.roms.push(file);
+}
+
+/** Like expandDropped, but takes ROMs and patches together and tells them apart. */
+export async function expandMixed(file: File): Promise<MixedIntakeResult> {
+  const out: MixedIntakeResult = { roms: [], patches: [], notes: [] };
+  const format = classifyArchive(file.name);
+
+  if (format.kind === 'unsupported') {
+    out.notes.push(`${file.name}: ${format.label} archives can't be opened in your browser — extract it on your device and drop the files in directly.`);
+  } else if (format.kind === 'gzip') {
+    const result = await readGzipFile(file);
+    if (!result.ok) out.notes.push(`${file.name}: ${result.error}`);
+    else await sortFile(wrap(result.bytes, result.innerName, file.lastModified), out);
+  } else if (format.kind === 'zip' || format.kind === 'sevenzip') {
+    const archive = format.kind === 'zip' ? await readZipCandidates(file) : await read7zCandidates(file, format.label);
+    if (!archive.ok) {
+      out.notes.push(`${file.name}: ${archive.error}`);
+      return out;
+    }
+    const patches = archive.candidates.filter((c) => patchTypeFromFilename(c.basename) !== null);
+    // Patch releases often bundle the patching tool; its .exe is not a ROM.
+    const isTool = (name: string) => patches.length > 0 && ['exe', 'com'].includes(extensionOf(name) ?? '');
+    let roms = archive.candidates.filter((c) => c.looksLikeRom && !isTool(c.basename));
+    if (roms.length === 0 && patches.length === 0) {
+      const only = pickAutoCandidate(archive.candidates);
+      if (only) roms = [only];
+    } else if (roms.length === 0) {
+      // Beside a patch, never guess that a leftover file is the ROM.
+      const left = archive.candidates.filter((c) => !patches.includes(c) && !looksLikeKnownNonRomFile(c.basename));
+      if (left.length > 0) {
+        out.notes.push(`${file.name}: took the patch, but left out ${left.map((c) => c.basename).join(', ')}. If one of those is the ROM, extract it and drop it in.`);
+      }
+    }
+    const chosen = [...roms, ...patches];
+    if (chosen.length === 0) out.notes.push(`${file.name}: no ROM or patch files found inside.`);
+    for (const f of await extractAll(file, archive, chosen, out.notes)) await sortFile(f, out);
+  } else {
+    await sortFile(file, out);
   }
   return out;
 }

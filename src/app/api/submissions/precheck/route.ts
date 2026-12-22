@@ -18,6 +18,7 @@ import { checkBulkPrecheckRateLimit, rateLimitedResponse } from '@/lib/rateLimit
 import { areBulkSubmitsDisabled, BULK_SUBMIT_DISABLED_MESSAGE } from '@/lib/siteSettings';
 import { BULK_PRECHECK_MAX_ROWS } from '@/lib/bulkLimits';
 import { checkBulkRows } from '@/lib/bulkChecks';
+import { getBulkLimitsForUser, BatchError } from '@/lib/submissionBatch';
 
 const precheckSchema = z.object({
   hackName: z.string().trim().min(1).max(200),
@@ -44,6 +45,13 @@ export async function POST(req: NextRequest) {
 
   if (await areBulkSubmitsDisabled()) {
     return NextResponse.json({ error: BULK_SUBMIT_DISABLED_MESSAGE, bulkDisabled: true }, { status: 503 });
+  }
+
+  try {
+    await getBulkLimitsForUser(session.user.id); // throws 403 for accounts without bulk submit
+  } catch (err) {
+    if (err instanceof BatchError) return NextResponse.json({ error: err.message }, { status: err.status });
+    throw err;
   }
 
   const limit = await checkBulkPrecheckRateLimit(session.user.id);

@@ -46,8 +46,8 @@ import { PLATFORMS, PLATFORM_LABELS } from '@/types';
 import { TRANSLATION_TRIGGER_SLUGS } from '@/lib/tags';
 import { describeValidationError } from '@/lib/fieldLabels';
 import { computeAllHashes } from '@/lib/romHash';
-import { sha1Hex, patchTypeFromFilename, patchTypeLabel } from '@/lib/patchTypes';
-import { expandDropped } from '@/lib/bulkIntake';
+import { sha1Hex, patchTypeLabel } from '@/lib/patchTypes';
+import { expandDropped, expandMixed, type MixedIntakeResult } from '@/lib/bulkIntake';
 import { pairPatches, dateOrderIssues, versionFromFilename, hackNameFromFilename } from '@/lib/bulkPairing';
 import { verifyPatchProducesRom } from '@/lib/bulkVerify';
 import { planFamilyPrefill } from '@/lib/bulkFamilyPrefill';
@@ -521,124 +521,118 @@ export function BulkSubmitForm() {
 
   // ───────────────────────── intake ─────────────────────────
 
-  const addRoms = async (files: File[]) => {
+  /** One drop box for both: each file is sorted into ROMs or patches. */
+  const addFiles = async (files: File[]) => {
     setSendError(null);
     setIntakeBusy(true);
     try {
-      const collected: File[] = [];
+      const roms: File[] = [];
+      const found: MixedIntakeResult['patches'] = [];
       const newNotes: string[] = [];
       for (const f of files) {
-        const r = await expandDropped(f, 'rom');
-        collected.push(...r.files);
+        const r = await expandMixed(f);
+        roms.push(...r.roms);
+        found.push(...r.patches);
         newNotes.push(...r.notes);
       }
-      const have = new Set(rowsRef.current.map((r) => `${r.filename}:${r.fileSize}`));
-      const fresh: File[] = [];
-      let repeats = 0;
-      for (const f of collected) {
-        const id = `${f.name}:${f.size}`;
-        if (have.has(id)) repeats++;
-        else {
-          have.add(id);
-          fresh.push(f);
-        }
-      }
-      if (repeats) newNotes.push(`${repeats} file${repeats === 1 ? ' was' : 's were'} already in the list, so ${repeats === 1 ? 'it was' : 'they were'} skipped.`);
-
-      const capacity = limits ? Math.max(0, limits.maxRows - rowsRef.current.length) : Infinity;
-      const taken = fresh.slice(0, capacity);
-      if (taken.length < fresh.length && limits) {
-        newNotes.push(`Your account can submit up to ${limits.maxRows} versions at a time, so ${fresh.length - taken.length} file${fresh.length - taken.length === 1 ? ' was' : 's were'} left out. Submit these, then start another batch.`);
-      }
-
-      const newRows: BulkRow[] = taken.map((f) => {
-        const guess = versionFromFilename(f.name);
-        return {
-          key: nextKey('r'),
-          file: f,
-          filename: f.name,
-          fileSize: f.size,
-          hash: null,
-          hashProgress: 0,
-          hashError: null,
-          version: guess ?? '',
-          versionAuto: !!guess,
-          releaseDate: '',
-          changelog: '',
-          sourceUrl: '',
-          patchKey: null,
-          patchConfidence: null,
-          verify: null,
-          phase: 'hashing',
-          error: null,
-          submissionId: null,
-          patchPhase: 'idle',
-          patchError: null,
-          ackedWarnings: '',
-        };
-      });
-
-      // The most common name among the dropped files fills in the hack name,
-      // only while it's still empty.
-      if (!hackName.trim() && newRows.length > 0) {
-        const counts = new Map<string, number>();
-        for (const r of newRows) {
-          const n = hackNameFromFilename(r.filename).trim();
-          if (n) counts.set(n, (counts.get(n) ?? 0) + 1);
-        }
-        const best = Array.from(counts.entries()).sort((a, b) => b[1] - a[1])[0];
-        if (best) {
-          hackNameRef.current = best[0];
-          setHackName(best[0]);
-          void resolveGuessedName(best[0]);
-        }
-      }
-
-      if (newRows.length > 0) {
-        hashQueueRef.current.push(...newRows.map((r) => r.key));
-        setRows((prev) => [...prev, ...newRows]);
-        setHashKick((k) => k + 1);
-      }
+      addRomRows(roms, newNotes);
+      addPatchEntries(found);
       if (newNotes.length > 0) setNotes((n) => [...n, ...newNotes]);
     } finally {
       setIntakeBusy(false);
     }
   };
 
-  const addPatches = async (files: File[]) => {
-    setSendError(null);
-    setIntakeBusy(true);
-    try {
-      const collected: File[] = [];
-      const newNotes: string[] = [];
-      for (const f of files) {
-        const r = await expandDropped(f, 'patch');
-        collected.push(...r.files);
-        newNotes.push(...r.notes);
-      }
-      const have = new Set(patchesRef.current.map((p) => `${p.filename}:${p.file.size}`));
-      const entries: PatchEntry[] = [];
-      for (const f of collected) {
-        const id = `${f.name}:${f.size}`;
-        if (have.has(id)) continue;
+  const addRomRows = (collected: File[], newNotes: string[]) => {
+    const have = new Set(rowsRef.current.map((r) => `${r.filename}:${r.fileSize}`));
+    const fresh: File[] = [];
+    let repeats = 0;
+    for (const f of collected) {
+      const id = `${f.name}:${f.size}`;
+      if (have.has(id)) repeats++;
+      else {
         have.add(id);
-        entries.push({ key: nextKey('p'), file: f, filename: f.name, patchType: patchTypeFromFilename(f.name), sha1: null, error: null });
+        fresh.push(f);
       }
-      if (entries.length > 0) {
-        setPatches((prev) => [...prev, ...entries]);
-        for (const entry of entries) {
-          sha1Hex(entry.file)
-            .then((sha1) => setPatches((prev) => prev.map((p) => (p.key === entry.key ? { ...p, sha1 } : p))))
-            .catch((err) =>
-              setPatches((prev) =>
-                prev.map((p) => (p.key === entry.key ? { ...p, error: err instanceof Error ? err.message : "Couldn't read this patch." } : p))
-              )
-            );
-        }
+    }
+    if (repeats) newNotes.push(`${repeats} file${repeats === 1 ? ' was' : 's were'} already in the list, so ${repeats === 1 ? 'it was' : 'they were'} skipped.`);
+
+    const capacity = limits ? Math.max(0, limits.maxRows - rowsRef.current.length) : Infinity;
+    const taken = fresh.slice(0, capacity);
+    if (taken.length < fresh.length && limits) {
+      newNotes.push(`Your account can submit up to ${limits.maxRows} versions at a time, so ${fresh.length - taken.length} file${fresh.length - taken.length === 1 ? ' was' : 's were'} left out. Submit these, then start another batch.`);
+    }
+
+    const newRows: BulkRow[] = taken.map((f) => {
+      const guess = versionFromFilename(f.name);
+      return {
+        key: nextKey('r'),
+        file: f,
+        filename: f.name,
+        fileSize: f.size,
+        hash: null,
+        hashProgress: 0,
+        hashError: null,
+        version: guess ?? '',
+        versionAuto: !!guess,
+        releaseDate: '',
+        changelog: '',
+        sourceUrl: '',
+        patchKey: null,
+        patchConfidence: null,
+        verify: null,
+        phase: 'hashing',
+        error: null,
+        submissionId: null,
+        patchPhase: 'idle',
+        patchError: null,
+        ackedWarnings: '',
+      };
+    });
+
+    // The most common name among the dropped files fills in the hack name,
+    // only while it's still empty.
+    if (!hackName.trim() && newRows.length > 0) {
+      const counts = new Map<string, number>();
+      for (const r of newRows) {
+        const n = hackNameFromFilename(r.filename).trim();
+        if (n) counts.set(n, (counts.get(n) ?? 0) + 1);
       }
-      if (newNotes.length > 0) setNotes((n) => [...n, ...newNotes]);
-    } finally {
-      setIntakeBusy(false);
+      const best = Array.from(counts.entries()).sort((a, b) => b[1] - a[1])[0];
+      if (best) {
+        hackNameRef.current = best[0];
+        setHackName(best[0]);
+        void resolveGuessedName(best[0]);
+      }
+    }
+
+    if (newRows.length > 0) {
+      hashQueueRef.current.push(...newRows.map((r) => r.key));
+      setRows((prev) => [...prev, ...newRows]);
+      setHashKick((k) => k + 1);
+    }
+  };
+
+  const addPatchEntries = (found: MixedIntakeResult['patches']) => {
+    const have = new Set(patchesRef.current.map((p) => `${p.filename}:${p.file.size}`));
+    const entries: PatchEntry[] = [];
+    for (const { file: f, patchType } of found) {
+      const id = `${f.name}:${f.size}`;
+      if (have.has(id)) continue;
+      have.add(id);
+      entries.push({ key: nextKey('p'), file: f, filename: f.name, patchType, sha1: null, error: null });
+    }
+    if (entries.length > 0) {
+      setPatches((prev) => [...prev, ...entries]);
+      for (const entry of entries) {
+        sha1Hex(entry.file)
+          .then((sha1) => setPatches((prev) => prev.map((p) => (p.key === entry.key ? { ...p, sha1 } : p))))
+          .catch((err) =>
+            setPatches((prev) =>
+              prev.map((p) => (p.key === entry.key ? { ...p, error: err instanceof Error ? err.message : "Couldn't read this patch." } : p))
+            )
+          );
+      }
     }
   };
 
@@ -1157,33 +1151,24 @@ export function BulkSubmitForm() {
         <div>
           <h2 id="bulk-files" className="font-display text-lg font-bold">The versions</h2>
           <p className="text-xs text-text-muted mt-0.5">
-            Drop every ROM at once — zip, 7z, RAR and gz archives are opened here. Your ROMs are read in your browser and never uploaded.
+            Drop every ROM and patch at once — zip, 7z, RAR and gz archives are opened here. Your ROMs are read in your browser and never uploaded.
             {limits && <> Your account can submit up to {limits.maxRows} at a time.</>}
           </p>
         </div>
         <BulkDropZone
-          label={intakeBusy ? 'Reading…' : 'Drop the ROMs for every version here'}
-          hint="Or click to choose files. A zip holding several versions becomes one row each."
-          onFiles={addRoms}
-          disabled={sending || intakeBusy || (!!limits && rows.length >= limits.maxRows)}
+          label={intakeBusy ? 'Reading…' : 'Drop your ROMs and patches here'}
+          hint="Or click to choose files. ROMs and patches are told apart automatically, and patches are paired with versions by name."
+          onFiles={addFiles}
+          disabled={sending || intakeBusy}
         />
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <BulkDropZone
-            compact
-            label="Patches (optional)"
-            hint="Drop patch files too — they're paired with versions by name, and only when it's clear."
-            onFiles={addPatches}
-            disabled={sending || intakeBusy}
-          />
-          <BulkDropZone
-            compact
-            multiple={false}
-            label={baseBusy ? 'Reading…' : baseUsable || cachedBase ? 'Base ROM ready' : 'Base ROM file (optional)'}
-            hint="Lets HackHash prove each patch really produces its version, instead of trusting file names."
-            onFiles={addBaseFile}
-            disabled={sending || baseBusy || !baseRom}
-          />
-        </div>
+        <BulkDropZone
+          compact
+          multiple={false}
+          label={baseBusy ? 'Reading…' : baseUsable || cachedBase ? 'Base ROM ready' : 'Base ROM file (optional)'}
+          hint="The unpatched game. Lets HackHash prove each patch really produces its version, instead of trusting file names."
+          onFiles={addBaseFile}
+          disabled={sending || baseBusy || !baseRom}
+        />
         {cachedBase && !baseFile && <p className="text-xs text-text-muted">Using the base ROM already saved in this browser to check patches.</p>}
         {baseMismatch && (
           <p className="text-xs text-status-rejected" role="alert">

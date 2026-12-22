@@ -41,7 +41,11 @@ export const dynamic = 'force-dynamic';
 const MAX_FILENAME_LENGTH = 500;
 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
-  const gate = await requirePatchUploadUser({ killSwitch: true, rateLimit: 'start' });
+  const gate = await requirePatchUploadUser({
+    killSwitch: true,
+    rateLimit: 'start',
+    claimedBatchId: req.nextUrl.searchParams.get('batch'),
+  });
   if (!gate.ok) return gate.response;
 
   let body: unknown;
@@ -58,7 +62,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return jsonNoStore({ error: '"size" must be a whole number of bytes.' }, 400);
   }
 
-  const auth = await loadAuthorizedSubmission(gate.user, params.id);
+  const auth = await loadAuthorizedSubmission(gate.user, params.id, { requireBatchId: gate.bulkBatchId });
   if (!auth.ok) return auth.response;
 
   if (size === 0) {

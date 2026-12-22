@@ -33,16 +33,16 @@ export interface BulkLimits {
   maxBatchesPerDay: number;
 }
 
-const NEW_ACCOUNT_LIMITS: BulkLimits = { maxRows: 10, maxBatchesPerDay: 2 };
-const TRUSTED_LIMITS: BulkLimits = { maxRows: 25, maxBatchesPerDay: 10 };
+export const BULK_LIMITS: BulkLimits = { maxRows: 25, maxBatchesPerDay: 10 };
+
+export const BULK_SUBMIT_ROLE_MESSAGE =
+  'Bulk submitting is for Veteran members, Verifiers and Administrators. You can still submit hacks one at a time.';
 
 /**
- * A brand-new account gets the smaller allowance; anyone past the 'new'
- * trust tier (see getTrustTier in trust.ts), and verifiers/admins
- * regardless of score, get the larger one. `tier` is passed in rather than
- * computed here so this file stays import-free.
+ * Who may use bulk submit at all: the Veteran trust tier (getTrustTier in
+ * trust.ts), or the Verifier / Administrator role at any score. `tier` is
+ * passed in rather than computed here so this file stays import-free.
  */
-export function bulkLimitsFor(tier: 'new' | 'trusted' | 'veteran', role: string): BulkLimits {
-  const privileged = role === 'ADMINISTRATOR' || role === 'VERIFIER';
-  return privileged || tier !== 'new' ? TRUSTED_LIMITS : NEW_ACCOUNT_LIMITS;
+export function canBulkSubmit(tier: 'new' | 'trusted' | 'veteran', role: string): boolean {
+  return role === 'ADMINISTRATOR' || role === 'VERIFIER' || tier === 'veteran';
 }

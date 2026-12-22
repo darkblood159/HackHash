@@ -31,17 +31,22 @@ export async function GET() {
   const auth = await requireUser();
   if ('error' in auth) return auth.error;
 
-  const [disabled, limits, used] = await Promise.all([
-    areBulkSubmitsDisabled(),
-    getBulkLimitsForUser(auth.userId),
-    countRecentBatches(auth.userId),
-  ]);
-  return NextResponse.json({
-    enabled: !disabled,
-    disabledMessage: disabled ? BULK_SUBMIT_DISABLED_MESSAGE : null,
-    limits,
-    batchesUsedToday: used,
-  });
+  try {
+    const [disabled, limits, used] = await Promise.all([
+      areBulkSubmitsDisabled(),
+      getBulkLimitsForUser(auth.userId),
+      countRecentBatches(auth.userId),
+    ]);
+    return NextResponse.json({
+      enabled: !disabled,
+      disabledMessage: disabled ? BULK_SUBMIT_DISABLED_MESSAGE : null,
+      limits,
+      batchesUsedToday: used,
+    });
+  } catch (err) {
+    if (err instanceof BatchError) return NextResponse.json({ error: err.message }, { status: err.status });
+    throw err;
+  }
 }
 
 const createBatchSchema = z.object({
